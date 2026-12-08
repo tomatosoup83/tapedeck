@@ -1,7 +1,8 @@
 # Tapedeck
 
 A Fabric client-side mod that shows the track currently playing on your Minecraft HUD:
-**Apple Music** on macOS, or **any MPRIS-capable media player** on Linux.
+**Apple Music** on macOS, **any MPRIS-capable media player** on Linux, or **any SMTC-capable
+media player** on Windows.
 
 ```
 ┌───────────────────────────────┐
@@ -11,13 +12,13 @@ A Fabric client-side mod that shows the track currently playing on your Minecraf
 └───────────────────────────────┘
 ```
 
-The panel is drawn in the top-left corner, its border is green while playing and amber
-while paused, and it fades in and out as tracks come and go. It renders only the track
-metadata, so it never blocks the frame.
+The panel is anchored to any of the four screen corners (top-left by default), its border
+is pink while playing and amber while paused (Hotwire Dark palette), and it fades in and
+out as tracks come and go. It renders only the track metadata, so it never blocks the frame.
 
 ## How it works
 
-Both platforms sit behind one interface (`NowPlayingSource`); everything above it — the
+All three platforms sit behind one interface (`NowPlayingSource`); everything above it — the
 HUD, the immutable `NowPlayingInfo` snapshot, the play-position interpolation — is
 platform-agnostic.
 
@@ -55,14 +56,35 @@ platform-agnostic.
 Nothing here needs a native D-Bus binding: all bus access is short-lived `busctl`
 processes, and the tiny JSON reader is part of the mod.
 
+### Windows: any SMTC player via GSMTC
+
+1. A **single long-lived Windows PowerShell 5.1 (`powershell.exe`) process** queries the
+   built-in WinRT `GlobalSystemMediaTransportControlsSessionManager` API every `poll-ms`
+   in-memory (no native DLLs or per-poll process spawns) and writes one UTF-8 JSON line per
+   poll to stdout, parsed by the same `Json` reader used on Linux.
+2. Windows exposes all active media sessions at once, so they go through the same
+   `PlayerElection` policy as Linux: `Playing` beats `Paused` beats `Stopped`, then
+   `priority`, then Windows' own `GetCurrentSession()`, then app ID. The incumbent stays
+   pinned while tied.
+3. Many Windows players (Spotify, Apple Music, UWP apps) freeze `TimelineProperties.Position`
+   at `LastUpdatedTime` instead of updating it every second. The bridge extrapolates from
+   `LastUpdatedTime` and `PlaybackRate` while playing, and ignores unset `1601-01-01`
+   timestamps from players without timeline support.
+4. The parent JVM PID is passed into the helper so it exits immediately if Minecraft is
+   force-closed, and a watchdog restarts it if a hung media player ever stalls a query.
+
 ## Requirements
 
-- macOS or Linux (Wayland and X11 are both fine; nothing touches the display server)
+- macOS, Linux (Wayland and X11 are both fine; nothing touches the display server), or
+  Windows 10 (1809+) / Windows 11
 - Minecraft 26.3 with Fabric Loader 0.19.5+
 - Java 25
 - macOS: Apple Music installed
 - Linux: systemd (`busctl`) and a player that speaks MPRIS — Firefox, Chromium, VLC,
   Spotify, Cider, mpv with `mpv-mpris`, …
+- Windows: Windows PowerShell 5.1 (built in) and any player that reports to System Media
+  Transport Controls — Spotify, Apple Music (Microsoft Store), Cider, Tidal, VLC, Chrome,
+  Edge, Firefox, …
 
 ## Building
 
@@ -97,11 +119,16 @@ hud-size = 100
 
 # Start with the panel hidden (also toggled in game).
 hud-hidden = false
+
+# HUD corner: top-left, top-right, bottom-left, or bottom-right.
+hud-position = top-left
 ```
 
-Entries match case-insensitively against the bus name, so `firefox` matches
-`org.mpris.MediaPlayer2.firefox.instance_1_135`. Ignore entries may be regular
-expressions; a malformed one is treated as a literal.
+Entries match case-insensitively against the player ID: on Linux the D-Bus bus name (so
+`firefox` matches `org.mpris.MediaPlayer2.firefox.instance_1_135`), and on Windows the
+`SourceAppUserModelId` (so `spotify`, `chrome`, or `applemusic` match `Spotify.exe`,
+`chrome.exe`, or `AppleInc.AppleMusicWin_...`). Ignore entries may be regular expressions;
+a malformed one is treated as a literal.
 
 ## Commands and keys
 
@@ -109,14 +136,20 @@ All commands are client-side, so they work in single-player and on any server wi
 permissions:
 
 ```
-/tapedeck                  show state and size, plus usage
-/tapedeck toggle           hide or show the HUD (saved)
-/tapedeck size             show the current size
-/tapedeck size <percent>   resize the panel (50-200), applied immediately and saved
+/tapedeck                         show state, position and size, plus usage
+/tapedeck toggle                  hide or show the HUD (saved)
+/tapedeck position                show the current HUD corner
+/tapedeck position <corner>       move the panel (top-left, top-right, bottom-left, bottom-right)
+/tapedeck size                    show the current size
+/tapedeck size <percent>          resize the panel (50-200), applied immediately and saved
+/tapedeck config                  open the Tapedeck settings screen with a live corner preview
 ```
 
-`size` is a zoom around the panel's top-left corner: the margin from the screen edge stays
-fixed and the panel grows right and down. `size 100` restores the default.
+`size` is a zoom around the active corner: the margin from the adjacent screen edges stays
+fixed and the panel grows inward. `size 100` restores the default.
+
+If **Mod Menu** is installed, the same settings screen also opens from the **Config** button
+on Tapedeck in the Mods list.
 
 The toggle also has a key binding — **F8** by default — listed under
 **Options -> Controls -> Tapedeck**. Rebind, clear, or add a second binding the same way
@@ -147,6 +180,35 @@ as any vanilla key; the command and the key share one saved flag, so they never 
 - **Phone media** mirrored by KDE Connect can win the election. Add `kdeconnect` to
   `ignore`, or pin your player in `priority`.
 
+## Diagnosing Windows playback
+
+`scripts/gsmtc-probe.ps1` prints what the Windows bridge sees, including its verdict:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\gsmtc-probe.ps1            # every session + verdict
+powershell -ExecutionPolicy Bypass -File .\scripts\gsmtc-probe.ps1 -Playing   # one tab-separated line
+powershell -ExecutionPolicy Bypass -File .\scripts\gsmtc-probe.ps1 -Watch     # stream live updates
+powershell -ExecutionPolicy Bypass -File .\scripts\gsmtc-probe.ps1 -Json      # raw NDJSON frame
+```
+
+## Troubleshooting on Windows
+
+- **Finding a player's ID for `priority` / `ignore`.** Run `scripts/gsmtc-probe.ps1` while
+  audio is playing and check the app ID in brackets. Desktop apps usually look like
+  `Spotify.exe` or `chrome.exe`, Microsoft Store apps use a UWP AUMID like
+  `AppleInc.AppleMusicWin_nzyj5cx40ttqa!App`, and Firefox reports an installation hash
+  (such as `308046B0AF4A39CB`).
+- **Probe lists nothing while audio plays.** Make sure the player integrates with Windows
+  System Media Transport Controls (pressing a media key or opening the volume flyout should
+  show the track). Some classic players (Foobar2000, MusicBee) need a SMTC plugin, and
+  browsers only create a session while media is actively playing in an unmuted tab.
+- **Windows N / KN editions.** WinRT media control APIs require the optional **Media Feature
+  Pack** (Settings → System → Optional features). Without it, the mod logs a one-time
+  warning and stays inactive.
+- **PowerShell 7 (`pwsh.exe`).** The mod explicitly runs built-in Windows PowerShell 5.1
+  (`powershell.exe`), because .NET 5+ removed WinRT type projection. Run `gsmtc-probe.ps1`
+  with `powershell`, not `pwsh`.
+
 ## macOS automation permission (TCC)
 
 The first time the mod talks to Music.app, macOS shows an automation consent dialog. If
@@ -172,7 +234,6 @@ appear at all; run the game from a logged-in GUI session.
 - HUD sizes above 100% resample Minecraft's bitmap font, so text is slightly softer at
   non-integer scales; 100% is pixel-exact.
 - Radio streams with no metadata show nothing.
-- Windows is not supported: the mod loads and shows no panel.
 
 ## Layout
 
@@ -181,19 +242,29 @@ src/main/java/dev/tapedeck/
   TapeDeckMod.java          client entrypoint; picks a source, registers the HUD element
   music/
     NowPlayingSource.java   the platform seam (start / snapshot / diagnostics / close)
-    SourceFactory.java      macOS, Linux, or unsupported
+    SourceFactory.java      macOS, Linux, Windows, or unsupported
     AppleMusicSource.java   macOS: process supervision, osascript lifecycle, line parsing
     MprisSource.java        Linux: busctl monitor, polling fallback, player tracking
     MprisPlayer.java        one MPRIS player's properties (microseconds preserved)
-    PlayerElection.java     which player to mirror when several are on the bus
+    GsmtcSource.java        Windows: PowerShell 5.1 WinRT GSMTC helper and watchdog
+    GsmtcSession.java       one Windows GSMTC session + LastUpdatedTime extrapolation
+    MediaPlayer.java        shared player view for Linux/Windows multi-player election
+    PlayerElection.java     which player to mirror when several are active
     TapedeckConfig.java     config/tapedeck.properties
-    Json.java               minimal JSON reader for busctl --json=short output
+    HudPosition.java        screen corner enum and edge-anchored coordinate math
+    Json.java               minimal JSON reader for busctl and GSMTC JSON output
     NowPlayingInfo.java     immutable snapshot + play-position interpolation
   hud/
-    NowPlayingHud.java      layout and drawing
+    NowPlayingHud.java      layout, corner anchoring, preview and drawing
+    TapedeckConfigScreen.java  in-game settings UI (position, visibility, size, live preview)
+  compat/
+    ModMenuIntegration.java optional Mod Menu config-screen entrypoint
 src/test/java/dev/tapedeck/music/
-  JsonTest.java  MprisPlayerTest.java  PlayerElectionTest.java  TapedeckConfigTest.java
-scripts/mpris-probe.sh      diagnose the D-Bus side of the Linux bridge
+  HudPositionTest.java  JsonTest.java  MprisPlayerTest.java  GsmtcSessionTest.java
+  PlayerElectionTest.java  TapedeckConfigTest.java
+scripts/
+  mpris-probe.sh            diagnose the D-Bus side of the Linux bridge
+  gsmtc-probe.ps1           diagnose the GSMTC side of the Windows bridge
 ```
 
 ## Tuning

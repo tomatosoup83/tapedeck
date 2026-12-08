@@ -22,6 +22,9 @@ public final class SourceFactory {
 		if (normalized.contains("linux")) {
 			return new MprisSource(config);
 		}
+		if (normalized.startsWith("win")) {
+			return new GsmtcSource(config);
+		}
 		return new UnsupportedSource(osName.isBlank() ? "this platform" : osName);
 	}
 }

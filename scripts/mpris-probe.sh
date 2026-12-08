@@ -277,7 +277,7 @@ verdict() {
 	[[ -n ${ARTISTS[$i]} ]] && heading="$heading - ${ARTISTS[$i]}"
 	printf '%s %s\n' "$(bold 'Tapedeck would mirror:')" "${NAMES[$i]}"
 	printf '  heading: %s\n' "$heading"
-	printf '  border : %s\n' "$( [[ ${STATES[$i]} == Playing ]] && echo green || echo amber )"
+	printf '  border : %s\n' "$( [[ ${STATES[$i]} == Playing ]] && echo pink || echo amber )"
 	printf '  time   : %s / %s\n' "$(fmt_us "${POSITIONS[$i]}")" "$(fmt_us "${LENGTHS[$i]}")"
 	# Observed live on music.apple.com in Firefox: title/artist/album present, no length.
 	if ! [[ ${LENGTHS[$i]} =~ ^[0-9]+$ ]] || (( LENGTHS[$i] <= 0 )); then

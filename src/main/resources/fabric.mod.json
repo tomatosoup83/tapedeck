@@ -3,7 +3,7 @@
 	"id": "tapedeck",
 	"version": "${version}",
 	"name": "Tapedeck",
-	"description": "Shows the track currently playing on your HUD: Apple Music on macOS, any MPRIS player on Linux.",
+	"description": "Shows the track currently playing on your HUD: Apple Music on macOS, any MPRIS player on Linux, any SMTC player on Windows.",
 	"authors": [
 		"honganh21"
 	],
@@ -12,6 +12,9 @@
 	"entrypoints": {
 		"client": [
 			"dev.tapedeck.TapeDeckMod"
+		],
+		"modmenu": [
+			"dev.tapedeck.compat.ModMenuIntegration"
 		]
 	},
 	"depends": {

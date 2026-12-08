@@ -1,5 +1,6 @@
 package dev.tapedeck.hud;
 
+import dev.tapedeck.music.HudPosition;
 import dev.tapedeck.music.NowPlayingInfo;
 import dev.tapedeck.music.TapedeckConfig;
 import net.minecraft.client.Minecraft;
@@ -10,7 +11,7 @@ import net.minecraft.util.Util;
 import org.joml.Matrix3x2fStack;
 
 /**
- * Draws the Apple Music now-playing panel in the top-left corner of the HUD.
+ * Draws the now-playing panel anchored to the configured corner of the HUD.
  *
  * <p>Runs on the render thread only and reads an immutable {@link NowPlayingInfo}
  * snapshot, so it never blocks on the bridge.
@@ -27,11 +28,12 @@ public final class NowPlayingHud {
 	/** Extra right-hand room for the one-pixel drop shadow that {@code text(..., true)} draws. */
 	private static final int SHADOW_ALLOWANCE = 1;
 
-	private static final int COLOR_PANEL = 0xB0100010;
-	private static final int COLOR_TITLE = 0xFFFFFFFF;
-	private static final int COLOR_TIME = 0xFFA0A0A0;
-	private static final int COLOR_BORDER_PLAYING = 0xFF5AC85A;
-	private static final int COLOR_BORDER_PAUSED = 0xFFD8A657;
+	// Hotwire Dark (emp colour scheme)
+	private static final int COLOR_PANEL = 0xE6140F1E;          // --bg-panel (#140f1e) at 90% opacity
+	private static final int COLOR_TITLE = 0xFFEBE6F6;          // --fg (#ebe6f6)
+	private static final int COLOR_TIME = 0xFF8F82B0;           // --fg-muted (#8f82b0)
+	private static final int COLOR_BORDER_PLAYING = 0xFFFF7CC3; // --pink (#ff7cc3) active indicator
+	private static final int COLOR_BORDER_PAUSED = 0xFFF5C84C;  // --amber (#f5c84c) paused indicator
 
 	/** Seconds to fade the panel in or out. */
 	private static final float FADE_SECONDS = 0.2f;
@@ -40,11 +42,26 @@ public final class NowPlayingHud {
 	private static long lastFrameMillis;
 	private static String lastKey = "";
 
+	/** Sample track shown in the config screen preview when nothing is playing. */
+	private static final NowPlayingInfo PREVIEW_SAMPLE = new NowPlayingInfo(
+			NowPlayingInfo.State.PLAYING,
+			"So Easy (To Fall In Love)",
+			"Olivia Dean",
+			"",
+			59.0,
+			219.0,
+			0L,
+			"",
+			"preview");
+
 	/** Percentage of the default layout; changed by {@code /tapedeck size}. */
 	private static volatile int sizePercent = TapedeckConfig.DEFAULT_HUD_SIZE;
 
 	/** Set by {@code /tapedeck toggle} or its key binding. */
 	private static volatile boolean hidden;
+
+	/** Screen corner anchor; changed by {@code /tapedeck position} or the config UI. */
+	private static volatile HudPosition position = TapedeckConfig.DEFAULT_HUD_POSITION;
 
 	private NowPlayingHud() {
 	}
@@ -75,6 +92,18 @@ public final class NowPlayingHud {
 		return hidden;
 	}
 
+	/** Current screen corner where the panel is anchored. */
+	public static HudPosition position() {
+		return position;
+	}
+
+	/** Moves the panel to a new corner; {@code null} falls back to the default corner. */
+	public static HudPosition setPosition(HudPosition value) {
+		HudPosition applied = value == null ? TapedeckConfig.DEFAULT_HUD_POSITION : value;
+		position = applied;
+		return applied;
+	}
+
 	public static void render(GuiGraphicsExtractor graphics, NowPlayingInfo info) {
 		// Opacity keeps updating while hidden, so unhiding fades the panel back in instead
 		// of popping it onto the screen at full brightness.
@@ -82,7 +111,22 @@ public final class NowPlayingHud {
 		if (hidden || opacity < 0.01f) {
 			return;
 		}
+		drawPanel(graphics, info, opacity);
+	}
 
+	/**
+	 * Renders a full-opacity preview at the active corner and scale for the config screen.
+	 * Uses the live track when one is active, or a sample track otherwise.
+	 */
+	public static void renderPreview(GuiGraphicsExtractor graphics, NowPlayingInfo liveInfo) {
+		if (hidden) {
+			return;
+		}
+		NowPlayingInfo display = (liveInfo != null && liveInfo.hasTrack()) ? liveInfo : PREVIEW_SAMPLE;
+		drawPanel(graphics, display, 1.0f);
+	}
+
+	private static void drawPanel(GuiGraphicsExtractor graphics, NowPlayingInfo info, float alphaFactor) {
 		Minecraft mc = Minecraft.getInstance();
 		Font font = mc.font;
 
@@ -106,17 +150,21 @@ public final class NowPlayingHud {
 		int panelHeight = BORDER * 2 + PADDING * 2 + LINE_HEIGHT
 				+ (time == null ? 0 : LINE_GAP + LINE_HEIGHT);
 
-		int alpha = Math.round(Math.min(1.0f, opacity) * 255.0f);
+		int alpha = Math.round(Math.min(1.0f, alphaFactor) * 255.0f);
 		int borderColor = scale(info.isPlaying() ? COLOR_BORDER_PLAYING : COLOR_BORDER_PAUSED, alpha);
 
-		// Size is a zoom around the top-left margin: the panel keeps its distance from the
-		// screen corner and grows right and down. Push/pop so the transform cannot leak
-		// into the vanilla HUD elements drawn after this one.
+		// Size is a zoom around the active corner: the margin to both adjacent screen edges
+		// stays fixed and the panel grows inward. Push/pop so the transform cannot leak into
+		// vanilla HUD elements drawn after this one.
 		float zoom = sizePercent / 100.0f;
+		HudPosition corner = position;
+		float anchorX = corner.anchorX(graphics.guiWidth(), panelWidth * zoom, MARGIN);
+		float anchorY = corner.anchorY(graphics.guiHeight(), panelHeight * zoom, MARGIN);
+
 		Matrix3x2fStack pose = graphics.pose();
 		pose.pushMatrix();
 		try {
-			pose.translate(MARGIN, MARGIN);
+			pose.translate(anchorX, anchorY);
 			pose.scale(zoom, zoom);
 
 			graphics.fill(0, 0, panelWidth, panelHeight, scale(COLOR_PANEL, alpha));
@@ -191,9 +239,11 @@ public final class NowPlayingHud {
 		return ellipsise(font, text, MAX_CONTENT_WIDTH);
 	}
 
-	/** Replaces the alpha byte, leaving the RGB channels alone. */
+	/** Scales the colour's existing alpha channel by {@code alpha} (0-255), leaving RGB alone. */
 	private static int scale(int argb, int alpha) {
-		return (argb & 0x00FFFFFF) | (alpha << 24);
+		int baseAlpha = (argb >>> 24) & 0xFF;
+		int scaledAlpha = (baseAlpha * alpha) / 255;
+		return (argb & 0x00FFFFFF) | (scaledAlpha << 24);
 	}
 
 	private static float clamp(float value, float min, float max) {

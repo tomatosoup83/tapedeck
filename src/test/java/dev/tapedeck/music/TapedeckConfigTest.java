@@ -199,8 +199,73 @@ class TapedeckConfigTest {
 		assertTrue(TapedeckConfig.writeHudHidden(file, true));
 
 		String updated = Files.readString(file);
-		assertTrue(updated.contains("mode = auto"), updated);
-		assertTrue(updated.contains("hud-hidden = true"), updated);
+		assertTrue(updated.contains("mode = auto\nhud-hidden = true"), updated);
+	}
+
+	@Test
+	void preservesCrlfAndCommentsOnWindows(@TempDir Path dir) throws IOException {
+		Path file = dir.resolve("tapedeck.properties");
+		Files.writeString(file,
+				"# windows config\r\npriority = spotify, chrome\r\nhud-size = 100\r\nhud-hidden = false\r\n");
+
+		assertTrue(TapedeckConfig.writeHudSize(file, 125));
+		assertTrue(TapedeckConfig.writeHudHidden(file, true));
+
+		String updated = Files.readString(file);
+		assertTrue(updated.contains("# windows config\r\n"), updated);
+		assertTrue(updated.contains("priority = spotify, chrome\r\n"), updated);
+		assertTrue(updated.contains("hud-size = 125\r\n"), updated);
+		assertTrue(updated.contains("hud-hidden = true\r\n"), updated);
+
+		TapedeckConfig reloaded = TapedeckConfig.load(file);
+		assertEquals(125, reloaded.hudSize());
+		assertTrue(reloaded.hudHidden());
+		assertEquals(0, reloaded.priorityIndex("Spotify.exe"));
+		assertEquals(1, reloaded.priorityIndex("chrome.exe"));
+	}
+
+	@Test
+	void hudPositionDefaultsAndParses() {
+		assertEquals(HudPosition.TOP_LEFT, TapedeckConfig.defaults().hudPosition());
+
+		Properties valid = new Properties();
+		valid.setProperty("hud-position", "bottom-right");
+		assertEquals(HudPosition.BOTTOM_RIGHT, TapedeckConfig.parse(valid).hudPosition());
+
+		Properties invalid = new Properties();
+		invalid.setProperty("hud-position", "middle");
+		assertEquals(HudPosition.TOP_LEFT, TapedeckConfig.parse(invalid).hudPosition());
+	}
+
+	@Test
+	void hudPositionIsWrittenWithoutLosingComments(@TempDir Path dir) throws IOException {
+		Path file = dir.resolve("tapedeck.properties");
+		Files.writeString(file, """
+				# keep comments
+				hud-size = 100
+				hud-position = top-left
+				priority = spotify
+				""");
+
+		assertTrue(TapedeckConfig.writeHudPosition(file, HudPosition.BOTTOM_LEFT));
+
+		String updated = Files.readString(file);
+		assertTrue(updated.contains("hud-position = bottom-left"), updated);
+		assertTrue(updated.contains("# keep comments"), updated);
+		assertTrue(updated.contains("priority = spotify"), updated);
+		assertEquals(HudPosition.BOTTOM_LEFT, TapedeckConfig.load(file).hudPosition());
+	}
+
+	@Test
+	void hudPositionIsAppendedWhenMissing(@TempDir Path dir) throws IOException {
+		Path file = dir.resolve("tapedeck.properties");
+		Files.writeString(file, "hud-size = 100\r\n");
+
+		assertTrue(TapedeckConfig.writeHudPosition(file, HudPosition.TOP_RIGHT));
+
+		String updated = Files.readString(file);
+		assertTrue(updated.contains("hud-size = 100\r\nhud-position = top-right"), updated);
+		assertEquals(HudPosition.TOP_RIGHT, TapedeckConfig.load(file).hudPosition());
 	}
 
 	private static Properties priority(String value) {

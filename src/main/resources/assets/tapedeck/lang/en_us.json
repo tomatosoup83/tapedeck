@@ -1,4 +1,12 @@
 {
 	"key.category.tapedeck.main": "Tapedeck",
-	"key.tapedeck.toggle": "Toggle HUD"
+	"key.tapedeck.toggle": "Toggle HUD",
+	"screen.tapedeck.config": "Tapedeck Settings",
+	"screen.tapedeck.preview_hidden": "HUD is hidden - change Visibility to preview",
+	"option.tapedeck.hud_position": "HUD Position",
+	"option.tapedeck.hud_visibility": "HUD Visibility",
+	"option.tapedeck.hud_size": "HUD Size: %s%%",
+	"option.tapedeck.shown": "Shown",
+	"option.tapedeck.hidden": "Hidden",
+	"option.tapedeck.reset": "Reset"
 }

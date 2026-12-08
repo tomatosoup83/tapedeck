@@ -19,11 +19,12 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
- * Settings for the Linux (MPRIS) bridge, read from {@code config/tapedeck.properties}.
+ * Settings for Tapedeck, read from {@code config/tapedeck.properties}.
  *
- * <p>Linux has many media players where macOS has one, so the two settings that matter
- * are which bus names to prefer and which to ignore. Everything else has a sane default
- * and the file is created on first launch purely so the options are discoverable.
+ * <p>Linux (MPRIS) and Windows (GSMTC) can expose several media players at once, so
+ * {@code priority} and {@code ignore} control which player wins. Everything else has a
+ * sane default and the file is created on first launch purely so the options are
+ * discoverable.
  */
 public final class TapedeckConfig {
 
@@ -47,40 +48,44 @@ public final class TapedeckConfig {
 	public static final int MIN_HUD_SIZE = 50;
 	public static final int MAX_HUD_SIZE = 200;
 	public static final int DEFAULT_HUD_SIZE = 100;
+	public static final HudPosition DEFAULT_HUD_POSITION = HudPosition.TOP_LEFT;
 
 	/** Match the single line each writer rewrites, so surrounding comments survive. */
 	private static final Pattern HUD_SIZE_LINE = linePattern("hud-size");
 	private static final Pattern HUD_HIDDEN_LINE = linePattern("hud-hidden");
+	private static final Pattern HUD_POSITION_LINE = linePattern("hud-position");
 
 	private static Pattern linePattern(String key) {
 		return Pattern.compile("(?m)^[ \\t]*" + Pattern.quote(key) + "[ \\t]*=.*$");
 	}
 
 	private static final String DEFAULT_FILE = """
-			# Tapedeck settings (Linux / MPRIS).
+			# Tapedeck settings.
 			#
-			# Several players can be on the bus at once, so Tapedeck picks one:
-			#   state first (Playing > Paused > Stopped), then this priority order,
-			#   then the bus name alphabetically. The choice is sticky while tied.
+			# Several players can be active at once on Linux (MPRIS) and Windows (SMTC), so
+			# Tapedeck picks one: state first (Playing > Paused > Stopped), then this priority
+			# order, then the player ID alphabetically. The choice is sticky while tied.
 			#
-			# Entries are case-insensitive substrings of the D-Bus name, e.g. "firefox"
-			# matches org.mpris.MediaPlayer2.firefox.instance_1_135.
+			# Entries are case-insensitive substrings of the player ID: on Linux the D-Bus name
+			# (e.g. "firefox" matches org.mpris.MediaPlayer2.firefox.instance_1_135); on Windows
+			# the app ID (e.g. "spotify", "chrome", "applemusic").
 			#
 			# priority = firefox, vlc, spotify
 			priority =
 
-			# Bus names never to mirror. Handy for a phone mirrored by KDE Connect, or for
-			# plasma-browser-integration duplicating a browser's own player.
+			# Player IDs never to mirror. Handy on Linux for KDE Connect or
+			# plasma-browser-integration, or on Windows for a noisy background player.
 			# ignore = kdeconnect, plasma-browser-integration
 			ignore =
 
-			# Properties re-read interval when the signal monitor is unavailable (ms).
+			# Poll interval (ms): used on macOS, Windows, and on Linux when signal monitoring
+			# is unavailable.
 			poll-ms = 1000
 
-			# How often to correct the interpolated play position while playing (ms).
+			# Linux MPRIS: how often to correct the interpolated play position while playing (ms).
 			resync-ms = 5000
 
-			# auto: signals, falling back to polling; monitor: signals only; poll: timer only.
+			# Linux MPRIS: auto (signals + poll fallback), monitor (signals only), poll (timer).
 			mode = auto
 
 			# HUD size, as a percentage of the default layout (50-200). Also settable in
@@ -90,6 +95,10 @@ public final class TapedeckConfig {
 			# Start with the panel hidden. Toggled in game with /tapedeck toggle or the
 			# "Toggle HUD" key (Options -> Controls -> Tapedeck).
 			hud-hidden = false
+
+			# HUD corner: top-left, top-right, bottom-left, or bottom-right. Also settable
+			# with /tapedeck position <corner> or the Tapedeck config screen.
+			hud-position = top-left
 			""";
 
 	private final List<String> priority;
@@ -99,10 +108,11 @@ public final class TapedeckConfig {
 	private final Mode mode;
 	private final int hudSize;
 	private final boolean hudHidden;
+	private final HudPosition hudPosition;
 
 	private TapedeckConfig(List<String> priority, List<Pattern> ignore,
 	                       long pollMillis, long resyncMillis, Mode mode, int hudSize,
-	                       boolean hudHidden) {
+	                       boolean hudHidden, HudPosition hudPosition) {
 		this.priority = List.copyOf(priority);
 		this.ignore = List.copyOf(ignore);
 		this.pollMillis = pollMillis;
@@ -110,11 +120,12 @@ public final class TapedeckConfig {
 		this.mode = mode;
 		this.hudSize = hudSize;
 		this.hudHidden = hudHidden;
+		this.hudPosition = hudPosition;
 	}
 
 	public static TapedeckConfig defaults() {
 		return new TapedeckConfig(List.of(), List.of(), DEFAULT_POLL_MS, DEFAULT_RESYNC_MS,
-				Mode.AUTO, DEFAULT_HUD_SIZE, false);
+				Mode.AUTO, DEFAULT_HUD_SIZE, false, DEFAULT_HUD_POSITION);
 	}
 
 	/** Reads {@code file}, creating it with commented defaults when it does not exist. */
@@ -155,7 +166,8 @@ public final class TapedeckConfig {
 		Mode mode = parseMode(properties.getProperty("mode", "auto"));
 		int hudSize = clampHudSize((int) parseLong(properties.getProperty("hud-size"), DEFAULT_HUD_SIZE));
 		boolean hudHidden = parseBoolean(properties.getProperty("hud-hidden"), false);
-		return new TapedeckConfig(priority, ignore, poll, resync, mode, hudSize, hudHidden);
+		HudPosition hudPosition = parsePosition(properties.getProperty("hud-position"), DEFAULT_HUD_POSITION);
+		return new TapedeckConfig(priority, ignore, poll, resync, mode, hudSize, hudHidden, hudPosition);
 	}
 
 	private static List<String> splitList(String value) {
@@ -217,6 +229,19 @@ public final class TapedeckConfig {
 		};
 	}
 
+	private static HudPosition parsePosition(String value, HudPosition fallback) {
+		if (value == null || value.isBlank()) {
+			return fallback;
+		}
+		HudPosition parsed = HudPosition.parse(value);
+		if (parsed != null) {
+			return parsed;
+		}
+		LOG.warn("[tapedeck] '{}' is not a valid hud-position; using {}",
+				value.trim(), fallback.configKey());
+		return fallback;
+	}
+
 	/** True when the bus name matches any ignore entry. */
 	public boolean isIgnored(String busName) {
 		for (Pattern pattern : ignore) {
@@ -262,6 +287,10 @@ public final class TapedeckConfig {
 		return hudHidden;
 	}
 
+	public HudPosition hudPosition() {
+		return hudPosition;
+	}
+
 	/** Keeps a hand-edited config from asking for an unusable panel size. */
 	public static int clampHudSize(int percent) {
 		return Math.min(MAX_HUD_SIZE, Math.max(MIN_HUD_SIZE, percent));
@@ -284,6 +313,12 @@ public final class TapedeckConfig {
 		return writeSetting(file, HUD_HIDDEN_LINE, "hud-hidden", Boolean.toString(hidden));
 	}
 
+	/** Rewrites only the {@code hud-position} line, keeping comments and other settings. */
+	public static boolean writeHudPosition(Path file, HudPosition position) {
+		HudPosition applied = position == null ? DEFAULT_HUD_POSITION : position;
+		return writeSetting(file, HUD_POSITION_LINE, "hud-position", applied.configKey());
+	}
+
 	private static boolean writeSetting(Path file, Pattern line, String key, String value) {
 		if (file == null) {
 			return false;
@@ -300,7 +335,7 @@ public final class TapedeckConfig {
 			} else if (content.isEmpty()) {
 				updated = replacement + System.lineSeparator();
 			} else {
-				String separator = content.endsWith("\\n") ? "" : System.lineSeparator();
+				String separator = content.endsWith("\n") ? "" : System.lineSeparator();
 				updated = content + separator + replacement + System.lineSeparator();
 			}
 

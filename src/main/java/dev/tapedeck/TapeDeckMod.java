@@ -2,9 +2,12 @@ package dev.tapedeck;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import dev.tapedeck.hud.NowPlayingHud;
+import dev.tapedeck.hud.TapedeckConfigScreen;
+import dev.tapedeck.music.HudPosition;
 import dev.tapedeck.music.NowPlayingInfo;
 import dev.tapedeck.music.NowPlayingSource;
 import dev.tapedeck.music.SourceFactory;
@@ -48,15 +51,28 @@ public final class TapeDeckMod implements ClientModInitializer {
 				return builder.buildFuture();
 			};
 
+	/** Corner names offered by tab completion for {@code /tapedeck position}. */
+	private static final SuggestionProvider<FabricClientCommandSource> POSITION_SUGGESTIONS =
+			(context, builder) -> {
+				for (HudPosition option : HudPosition.values()) {
+					builder.suggest(option.configKey());
+				}
+				return builder.buildFuture();
+			};
+
 	private static NowPlayingSource source;
+	private static Path configPath;
 	private static KeyMapping toggleKey;
+	private static volatile boolean pendingConfigScreen;
 
 	@Override
 	public void onInitializeClient() {
-		Path configPath = FabricLoader.getInstance().getConfigDir().resolve(MOD_ID + ".properties");
-		TapedeckConfig config = TapedeckConfig.load(configPath);
+		Path path = FabricLoader.getInstance().getConfigDir().resolve(MOD_ID + ".properties");
+		configPath = path;
+		TapedeckConfig config = TapedeckConfig.load(path);
 		NowPlayingHud.setSizePercent(config.hudSize());
 		NowPlayingHud.setHidden(config.hudHidden());
+		NowPlayingHud.setPosition(config.hudPosition());
 
 		NowPlayingSource started = SourceFactory.create(config);
 		started.start();
@@ -69,11 +85,11 @@ public final class TapeDeckMod implements ClientModInitializer {
 		Runtime.getRuntime().addShutdownHook(
 				new Thread(started::close, "tapedeck-bridge-shutdown"));
 
-		registerKeyBinding(configPath);
-		registerCommands(configPath);
+		registerKeyBinding(path);
+		registerCommands(path);
 
-		LOG.info("[tapedeck] ready - {} at {}%", started.getClass().getSimpleName(),
-				NowPlayingHud.sizePercent());
+		LOG.info("[tapedeck] ready - {} at {}% ({})", started.getClass().getSimpleName(),
+				NowPlayingHud.sizePercent(), NowPlayingHud.position().configKey());
 	}
 
 	/**
@@ -91,6 +107,12 @@ public final class TapeDeckMod implements ClientModInitializer {
 				boolean hidden = NowPlayingHud.toggleHidden();
 				TapedeckConfig.writeHudHidden(configPath, hidden);
 				toast(client, hidden);
+			}
+			// Opening the config screen from /tapedeck config is deferred to the next tick
+			// so ChatScreen closing after Enter does not immediately clear it.
+			if (pendingConfigScreen) {
+				pendingConfigScreen = false;
+				client.gui.setScreen(new TapedeckConfigScreen(null, configPath));
 			}
 		});
 	}
@@ -141,20 +163,56 @@ public final class TapeDeckMod implements ClientModInitializer {
 										return applied;
 									}));
 
+			LiteralArgumentBuilder<FabricClientCommandSource> position =
+					ClientCommands.literal("position")
+							.executes(context -> {
+								HudPosition current = NowPlayingHud.position();
+								context.getSource().sendFeedback(Component.literal(
+										"Tapedeck position: " + current.displayName()
+												+ " (" + current.configKey() + ")"));
+								return 1;
+							})
+							.then(ClientCommands.argument("corner", StringArgumentType.word())
+									.suggests(POSITION_SUGGESTIONS)
+									.executes(context -> {
+										String raw = StringArgumentType.getString(context, "corner");
+										HudPosition parsed = HudPosition.parse(raw);
+										if (parsed == null) {
+											context.getSource().sendError(Component.literal(
+													"Unknown position '" + raw
+															+ "' - use top-left, top-right, bottom-left, or bottom-right"));
+											return 0;
+										}
+										NowPlayingHud.setPosition(parsed);
+										TapedeckConfig.writeHudPosition(configPath, parsed);
+										context.getSource().sendFeedback(Component.literal(
+												"Tapedeck position: " + parsed.displayName()));
+										return 1;
+									}));
+
+			LiteralArgumentBuilder<FabricClientCommandSource> config =
+					ClientCommands.literal("config").executes(context -> {
+						pendingConfigScreen = true;
+						return 1;
+					});
+
 			LiteralArgumentBuilder<FabricClientCommandSource> root =
 					ClientCommands.literal("tapedeck")
 							.executes(context -> {
 								context.getSource().sendFeedback(Component.literal(
 										"Tapedeck: "
 												+ (NowPlayingHud.isHidden() ? "hidden" : "shown")
+												+ ", " + NowPlayingHud.position().configKey()
 												+ ", size " + NowPlayingHud.sizePercent()
-												+ "% - /tapedeck toggle, /tapedeck size <"
+												+ "% - /tapedeck toggle, position <corner>, size <"
 												+ TapedeckConfig.MIN_HUD_SIZE + "-"
-												+ TapedeckConfig.MAX_HUD_SIZE + ">"));
+												+ TapedeckConfig.MAX_HUD_SIZE + ">, config"));
 								return 1;
 							})
 							.then(toggle)
-							.then(size);
+							.then(size)
+							.then(position)
+							.then(config);
 
 			dispatcher.register(root);
 		});
@@ -168,5 +226,10 @@ public final class TapeDeckMod implements ClientModInitializer {
 	/** The live source, or {@code null} before initialisation. */
 	public static NowPlayingSource source() {
 		return source;
+	}
+
+	/** Path to {@code config/tapedeck.properties}, or {@code null} before initialisation. */
+	public static Path configPath() {
+		return configPath;
 	}
 }

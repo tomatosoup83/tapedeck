@@ -25,7 +25,11 @@ public record MprisPlayer(
 		long lengthMicros,
 		long positionMicros,
 		double rate,
-		boolean canControl) {
+		boolean canControl) implements MediaPlayer {
+
+	/** KDE's re-export of audio a browser's own MPRIS player already owns. */
+	private static final String PLASMA_BROWSER_INTEGRATION =
+			"org.mpris.MediaPlayer2.plasma-browser-integration";
 
 	public enum State {
 		PLAYING,
@@ -111,8 +115,28 @@ public record MprisPlayer(
 		return sb.toString();
 	}
 
+	@Override
+	public String id() {
+		return busName;
+	}
+
+	@Override
+	public PlaybackState playbackState() {
+		return switch (state) {
+			case PLAYING -> PlaybackState.PLAYING;
+			case PAUSED -> PlaybackState.PAUSED;
+			case STOPPED -> PlaybackState.STOPPED;
+		};
+	}
+
+	@Override
 	public boolean hasTitle() {
 		return !title.isEmpty();
+	}
+
+	@Override
+	public boolean isLowPriority() {
+		return busName.startsWith(PLASMA_BROWSER_INTEGRATION);
 	}
 
 	public double positionSeconds() {

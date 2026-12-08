@@ -112,4 +112,44 @@ class PlayerElectionTest {
 		assertEquals(a.busName(),
 				PlayerElection.choose(List.of(b, a), null, TapedeckConfig.defaults()).busName());
 	}
+
+	private static GsmtcSession gsmtc(String appId, boolean isCurrent,
+	                                  MediaPlayer.PlaybackState state, String title) {
+		return new GsmtcSession(appId, isCurrent, state, false, title, "Artist", "Album",
+				0L, 180_000L, 10_000L, 1_700_000_000_000L, 1.0);
+	}
+
+	@Test
+	void windowsCurrentSessionBreaksTies() {
+		GsmtcSession alpha = gsmtc("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", false,
+				MediaPlayer.PlaybackState.PLAYING, "A");
+		GsmtcSession spotify = gsmtc("Spotify.exe", true,
+				MediaPlayer.PlaybackState.PLAYING, "B");
+
+		// Alphabetically AppleMusic sorts first, so Spotify wins only because Windows marks it current.
+		assertSame(spotify, PlayerElection.choose(List.of(alpha, spotify), null, TapedeckConfig.defaults()));
+	}
+
+	@Test
+	void windowsPriorityAndIgnoreMatchAppIds() {
+		GsmtcSession chrome = gsmtc("chrome.exe", true, MediaPlayer.PlaybackState.PLAYING, "Video");
+		GsmtcSession apple = gsmtc("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", false,
+				MediaPlayer.PlaybackState.PLAYING, "Song");
+		GsmtcSession firefox = gsmtc("308046B0AF4A39CB", false,
+				MediaPlayer.PlaybackState.PLAYING, "Stream");
+
+		assertSame(apple, PlayerElection.choose(List.of(chrome, apple, firefox), null,
+				config("applemusic, spotify", "")));
+		assertSame(apple, PlayerElection.choose(List.of(chrome, apple, firefox), null,
+				config("", "chrome, 308046B0AF4A39CB")));
+	}
+
+	@Test
+	void windowsIncumbentStaysStickyWhileTied() {
+		GsmtcSession chrome = gsmtc("chrome.exe", true, MediaPlayer.PlaybackState.PLAYING, "A");
+		GsmtcSession spotify = gsmtc("Spotify.exe", false, MediaPlayer.PlaybackState.PLAYING, "B");
+
+		assertSame(spotify, PlayerElection.choose(List.of(chrome, spotify), "Spotify.exe",
+				TapedeckConfig.defaults()));
+	}
 }

@@ -1,10 +1,10 @@
 package dev.tapedeck.music;
 
 /**
- * An immutable snapshot of what Apple Music is doing right now.
+ * An immutable snapshot of what the active media player is doing right now.
  *
  * <p>{@link #stamp()} is the wall-clock millisecond at which the bridge received this
- * snapshot. AppleScript only reports the play position once per poll, so the HUD
+ * snapshot. Bridges report the play position only on updates or polls, so the HUD
  * interpolates between snapshots rather than showing a value that ticks over in
  * visible one-second jumps.
  *
@@ -21,11 +21,11 @@ public record NowPlayingInfo(State state, String title, String artist, String al
 		PLAYING,
 		/** A track is loaded but paused. */
 		PAUSED,
-		/** Music.app is running but idle. */
+		/** A player is running but idle. */
 		STOPPED,
-		/** Music.app is not running, or this mod is not running on macOS. */
+		/** No media player is active, or the platform bridge is unavailable. */
 		UNAVAILABLE,
-		/** Something went wrong talking to Music.app. {@link #detail()} has why. */
+		/** Something went wrong talking to the media bridge. {@link #detail()} has why. */
 		ERROR
 	}
 

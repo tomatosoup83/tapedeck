@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 
 /**
- * Stand-in for platforms with no media bridge (Windows, and anything else).
+ * Stand-in for platforms with no media bridge.
  *
  * <p>It publishes one explanatory snapshot and does nothing else, so the rest of the mod
  * can stay platform-agnostic instead of checking the OS everywhere.
@@ -19,7 +19,7 @@ public final class UnsupportedSource implements NowPlayingSource {
 
 	public UnsupportedSource(String osName) {
 		this.info = NowPlayingInfo.unavailable(
-				"No media bridge for " + osName + " yet; Tapedeck supports macOS and Linux.");
+				"No media bridge for " + osName + " yet; Tapedeck supports macOS, Linux and Windows.");
 	}
 
 	@Override

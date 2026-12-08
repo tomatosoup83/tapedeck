@@ -5,43 +5,42 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Decides which of several MPRIS players the HUD mirrors.
+ * Decides which of several active media players the HUD mirrors.
  *
- * <p>macOS has exactly one Music.app, so the port needs a policy where the original
- * needed none. The rules, in order:
+ * <p>macOS has a single Music.app, whereas Linux (MPRIS) and Windows (GSMTC) can expose
+ * several players at once. The rules, in order:
  *
  * <ol>
  *   <li>Ignored names are dropped entirely.</li>
- *   <li>{@code Playing} beats {@code Paused} beats {@code Stopped}.</li>
+ *   <li>{@code PLAYING} beats {@code PAUSED} beats {@code STOPPED}.</li>
  *   <li>Names listed in {@code priority} beat unlisted ones, in list order.</li>
  *   <li>A player with a title beats one without (a metadata-less radio stream).</li>
- *   <li>KDE's {@code plasma-browser-integration} loses to a browser's own player,
- *       because it usually re-exports the same audio.</li>
- *   <li>Bus name is the final tie-break, so the result is deterministic.</li>
+ *   <li>Low-priority duplicate re-exports (such as KDE's {@code plasma-browser-integration})
+ *       lose to regular players.</li>
+ *   <li>The OS-preferred session (e.g. Windows' {@code GetCurrentSession()}) breaks ties
+ *       over non-preferred sessions.</li>
+ *   <li>Player identifier is the final tie-break, so the result is deterministic.</li>
  * </ol>
  *
- * <p>The incumbent is kept when it ties with the winner: two players that are both
- * playing must not make the HUD flap on every update.
+ * <p>The incumbent is kept when it ties with the winner on playback state: two players that
+ * are both playing must not make the HUD flap on every update.
  */
 public final class PlayerElection {
-
-	/** Chrome's and KDE's re-exports of audio another player already owns. */
-	private static final String PLASMA_BROWSER_INTEGRATION =
-			"org.mpris.MediaPlayer2.plasma-browser-integration";
 
 	private PlayerElection() {
 	}
 
 	/**
-	 * @param players     every known player; may be empty
-	 * @param currentName the player mirrored last time, or {@code null}
-	 * @param config      priority and ignore rules
+	 * @param players   every known player; may be empty
+	 * @param currentId the player mirrored last time, or {@code null}
+	 * @param config    priority and ignore rules
 	 * @return the player to mirror, or {@code null} when nothing is eligible
 	 */
-	public static MprisPlayer choose(List<MprisPlayer> players, String currentName, TapedeckConfig config) {
-		List<MprisPlayer> candidates = new ArrayList<>(players.size());
-		for (MprisPlayer player : players) {
-			if (player != null && !config.isIgnored(player.busName())) {
+	public static <T extends MediaPlayer> T choose(List<T> players, String currentId,
+	                                               TapedeckConfig config) {
+		List<T> candidates = new ArrayList<>(players.size());
+		for (T player : players) {
+			if (player != null && !config.isIgnored(player.id())) {
 				candidates.add(player);
 			}
 		}
@@ -49,11 +48,11 @@ public final class PlayerElection {
 			return null;
 		}
 		candidates.sort(comparator(config));
-		MprisPlayer best = candidates.get(0);
+		T best = candidates.get(0);
 
-		if (currentName != null && !currentName.equals(best.busName())) {
-			for (MprisPlayer candidate : candidates) {
-				if (candidate.busName().equals(currentName) && rank(candidate) == rank(best)) {
+		if (currentId != null && !currentId.equals(best.id())) {
+			for (T candidate : candidates) {
+				if (candidate.id().equals(currentId) && rank(candidate) == rank(best)) {
 					return candidate;
 				}
 			}
@@ -62,26 +61,26 @@ public final class PlayerElection {
 	}
 
 	/** 3 for Playing, 2 for Paused, 1 for anything else. */
-	static int rank(MprisPlayer player) {
-		return switch (player.state()) {
+	static int rank(MediaPlayer player) {
+		return switch (player.playbackState()) {
 			case PLAYING -> 3;
 			case PAUSED -> 2;
 			case STOPPED -> 1;
 		};
 	}
 
-	static Comparator<MprisPlayer> comparator(TapedeckConfig config) {
+	static <T extends MediaPlayer> Comparator<T> comparator(TapedeckConfig config) {
 		return Comparator
-				.comparingInt(PlayerElection::rank)
+				.<T>comparingInt(PlayerElection::rank)
 				.reversed()
-				.thenComparingInt((MprisPlayer player) -> config.priorityIndex(player.busName()) < 0 ? 1 : 0)
-				.thenComparingInt((MprisPlayer player) -> {
-					int index = config.priorityIndex(player.busName());
+				.thenComparingInt(player -> config.priorityIndex(player.id()) < 0 ? 1 : 0)
+				.thenComparingInt(player -> {
+					int index = config.priorityIndex(player.id());
 					return index < 0 ? Integer.MAX_VALUE : index;
 				})
-				.thenComparing((MprisPlayer player) -> !player.hasTitle())
-				.thenComparing((MprisPlayer player) ->
-						player.busName().startsWith(PLASMA_BROWSER_INTEGRATION))
-				.thenComparing(MprisPlayer::busName);
+				.thenComparing(player -> !player.hasTitle())
+				.thenComparing(MediaPlayer::isLowPriority)
+				.thenComparing(player -> !player.isPreferred())
+				.thenComparing(MediaPlayer::id);
 	}
 }
