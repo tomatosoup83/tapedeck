@@ -89,7 +89,7 @@ public final class TapeDeckMod implements ClientModInitializer {
 
 		HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
 				Identifier.fromNamespaceAndPath(MOD_ID, "now_playing"),
-				(graphics, deltaTracker) -> NowPlayingHud.render(graphics, composite.snapshot()));
+				graphics -> NowPlayingHud.render(graphics, composite.snapshot()));
 
 		Runtime.getRuntime().addShutdownHook(
 				new Thread(composite::close, "tapedeck-bridge-shutdown"));

@@ -100,7 +100,7 @@ a player position, so it can drift by a second or two.
 
 - macOS, Linux (Wayland and X11 are both fine; nothing touches the display server), or
   Windows 10 (1809+) / Windows 11
-- Minecraft 26.3 with Fabric Loader 0.19.5+
+- Minecraft 26.4 with Fabric Loader 0.20.1+
 - Java 25
 - macOS: Apple Music installed
 - Linux: systemd (`busctl`) and a player that speaks MPRIS — Firefox, Chromium, VLC,
