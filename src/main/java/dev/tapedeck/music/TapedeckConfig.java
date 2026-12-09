@@ -54,6 +54,7 @@ public final class TapedeckConfig {
 	private static final Pattern HUD_SIZE_LINE = linePattern("hud-size");
 	private static final Pattern HUD_HIDDEN_LINE = linePattern("hud-hidden");
 	private static final Pattern HUD_POSITION_LINE = linePattern("hud-position");
+	private static final Pattern LISTENBRAINZ_USER_LINE = linePattern("listenbrainz-user");
 
 	private static Pattern linePattern(String key) {
 		return Pattern.compile("(?m)^[ \\t]*" + Pattern.quote(key) + "[ \\t]*=.*$");
@@ -99,6 +100,13 @@ public final class TapedeckConfig {
 			# HUD corner: top-left, top-right, bottom-left, or bottom-right. Also settable
 			# with /tapedeck position <corner> or the Tapedeck config screen.
 			hud-position = top-left
+
+			# Fallback source. Put your ListenBrainz user name here (the one in
+			# listenbrainz.org/user/<name>) and Tapedeck shows what that account is
+			# listening to whenever no local player is reporting a track. Handy for music
+			# playing on a phone or another computer. Leave blank to turn the fallback off.
+			# Also settable in the Tapedeck config screen.
+			listenbrainz-user =
 			""";
 
 	private final List<String> priority;
@@ -109,10 +117,11 @@ public final class TapedeckConfig {
 	private final int hudSize;
 	private final boolean hudHidden;
 	private final HudPosition hudPosition;
+	private final String listenBrainzUser;
 
 	private TapedeckConfig(List<String> priority, List<Pattern> ignore,
 	                       long pollMillis, long resyncMillis, Mode mode, int hudSize,
-	                       boolean hudHidden, HudPosition hudPosition) {
+	                       boolean hudHidden, HudPosition hudPosition, String listenBrainzUser) {
 		this.priority = List.copyOf(priority);
 		this.ignore = List.copyOf(ignore);
 		this.pollMillis = pollMillis;
@@ -121,11 +130,12 @@ public final class TapedeckConfig {
 		this.hudSize = hudSize;
 		this.hudHidden = hudHidden;
 		this.hudPosition = hudPosition;
+		this.listenBrainzUser = listenBrainzUser;
 	}
 
 	public static TapedeckConfig defaults() {
 		return new TapedeckConfig(List.of(), List.of(), DEFAULT_POLL_MS, DEFAULT_RESYNC_MS,
-				Mode.AUTO, DEFAULT_HUD_SIZE, false, DEFAULT_HUD_POSITION);
+				Mode.AUTO, DEFAULT_HUD_SIZE, false, DEFAULT_HUD_POSITION, "");
 	}
 
 	/** Reads {@code file}, creating it with commented defaults when it does not exist. */
@@ -167,7 +177,10 @@ public final class TapedeckConfig {
 		int hudSize = clampHudSize((int) parseLong(properties.getProperty("hud-size"), DEFAULT_HUD_SIZE));
 		boolean hudHidden = parseBoolean(properties.getProperty("hud-hidden"), false);
 		HudPosition hudPosition = parsePosition(properties.getProperty("hud-position"), DEFAULT_HUD_POSITION);
-		return new TapedeckConfig(priority, ignore, poll, resync, mode, hudSize, hudHidden, hudPosition);
+		String listenBrainzUser = ListenBrainzSource.sanitize(
+				properties.getProperty("listenbrainz-user", ""));
+		return new TapedeckConfig(priority, ignore, poll, resync, mode, hudSize, hudHidden,
+				hudPosition, listenBrainzUser);
 	}
 
 	private static List<String> splitList(String value) {
@@ -291,6 +304,11 @@ public final class TapedeckConfig {
 		return hudPosition;
 	}
 
+	/** ListenBrainz user name for the fallback source, or an empty string when it is off. */
+	public String listenBrainzUser() {
+		return listenBrainzUser;
+	}
+
 	/** Keeps a hand-edited config from asking for an unusable panel size. */
 	public static int clampHudSize(int percent) {
 		return Math.min(MAX_HUD_SIZE, Math.max(MIN_HUD_SIZE, percent));
@@ -317,6 +335,12 @@ public final class TapedeckConfig {
 	public static boolean writeHudPosition(Path file, HudPosition position) {
 		HudPosition applied = position == null ? DEFAULT_HUD_POSITION : position;
 		return writeSetting(file, HUD_POSITION_LINE, "hud-position", applied.configKey());
+	}
+
+	/** Rewrites only the {@code listenbrainz-user} line, keeping comments and other settings. */
+	public static boolean writeListenBrainzUser(Path file, String user) {
+		return writeSetting(file, LISTENBRAINZ_USER_LINE, "listenbrainz-user",
+				ListenBrainzSource.sanitize(user));
 	}
 
 	private static boolean writeSetting(Path file, Pattern line, String key, String value) {

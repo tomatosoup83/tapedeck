@@ -268,6 +268,52 @@ class TapedeckConfigTest {
 		assertEquals(HudPosition.TOP_RIGHT, TapedeckConfig.load(file).hudPosition());
 	}
 
+	@Test
+	void listenBrainzUserDefaultsToOffAndParses() {
+		assertEquals("", TapedeckConfig.defaults().listenBrainzUser());
+
+		Properties properties = new Properties();
+		properties.setProperty("listenbrainz-user", "  rob  ");
+		assertEquals("rob", TapedeckConfig.parse(properties).listenBrainzUser());
+	}
+
+	@Test
+	void listenBrainzUserIsSanitizedOnRead() {
+		Properties properties = new Properties();
+		properties.setProperty("listenbrainz-user", "rob/smith?x=1");
+
+		assertEquals("robsmithx1", TapedeckConfig.parse(properties).listenBrainzUser());
+	}
+
+	@Test
+	void listenBrainzUserIsWrittenWithoutLosingComments(@TempDir Path dir) throws IOException {
+		Path file = dir.resolve("tapedeck.properties");
+		Files.writeString(file, """
+				# keep comments
+				listenbrainz-user =
+				hud-size = 100
+				priority = firefox
+				""");
+
+		assertTrue(TapedeckConfig.writeListenBrainzUser(file, " rob_m "));
+
+		String updated = Files.readString(file);
+		assertTrue(updated.contains("listenbrainz-user = rob_m"), updated);
+		assertTrue(updated.contains("# keep comments"), updated);
+		assertTrue(updated.contains("priority = firefox"), updated);
+		assertEquals("rob_m", TapedeckConfig.load(file).listenBrainzUser());
+	}
+
+	@Test
+	void listenBrainzUserIsAppendedWhenMissing(@TempDir Path dir) throws IOException {
+		Path file = dir.resolve("tapedeck.properties");
+		Files.writeString(file, "mode = auto\n");
+
+		assertTrue(TapedeckConfig.writeListenBrainzUser(file, "rob"));
+
+		assertTrue(Files.readString(file).contains("listenbrainz-user = rob"));
+	}
+
 	private static Properties priority(String value) {
 		Properties properties = new Properties();
 		properties.setProperty("priority", value);

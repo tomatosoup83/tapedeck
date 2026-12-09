@@ -7,7 +7,9 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import dev.tapedeck.hud.NowPlayingHud;
 import dev.tapedeck.hud.TapedeckConfigScreen;
+import dev.tapedeck.music.CompositeNowPlayingSource;
 import dev.tapedeck.music.HudPosition;
+import dev.tapedeck.music.ListenBrainzSource;
 import dev.tapedeck.music.NowPlayingInfo;
 import dev.tapedeck.music.NowPlayingSource;
 import dev.tapedeck.music.SourceFactory;
@@ -61,6 +63,7 @@ public final class TapeDeckMod implements ClientModInitializer {
 			};
 
 	private static NowPlayingSource source;
+	private static ListenBrainzSource listenBrainz;
 	private static Path configPath;
 	private static KeyMapping toggleKey;
 	private static volatile boolean pendingConfigScreen;
@@ -74,21 +77,27 @@ public final class TapeDeckMod implements ClientModInitializer {
 		NowPlayingHud.setHidden(config.hudHidden());
 		NowPlayingHud.setPosition(config.hudPosition());
 
-		NowPlayingSource started = SourceFactory.create(config);
-		started.start();
-		source = started;
+		// The platform bridge is what the panel follows; ListenBrainz only fills in when
+		// it has nothing to show, so a local player is never overridden.
+		ListenBrainzSource fallback =
+				new ListenBrainzSource(config.pollMillis(), config.listenBrainzUser());
+		listenBrainz = fallback;
+		CompositeNowPlayingSource composite =
+				new CompositeNowPlayingSource(SourceFactory.create(config), fallback);
+		composite.start();
+		source = composite;
 
 		HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
 				Identifier.fromNamespaceAndPath(MOD_ID, "now_playing"),
-				(graphics, deltaTracker) -> NowPlayingHud.render(graphics, started.snapshot()));
+				(graphics, deltaTracker) -> NowPlayingHud.render(graphics, composite.snapshot()));
 
 		Runtime.getRuntime().addShutdownHook(
-				new Thread(started::close, "tapedeck-bridge-shutdown"));
+				new Thread(composite::close, "tapedeck-bridge-shutdown"));
 
 		registerKeyBinding(path);
 		registerCommands(path);
 
-		LOG.info("[tapedeck] ready - {} at {}% ({})", started.getClass().getSimpleName(),
+		LOG.info("[tapedeck] ready - {} at {}% ({})", composite.primary().getClass().getSimpleName(),
 				NowPlayingHud.sizePercent(), NowPlayingHud.position().configKey());
 	}
 
@@ -226,6 +235,11 @@ public final class TapeDeckMod implements ClientModInitializer {
 	/** The live source, or {@code null} before initialisation. */
 	public static NowPlayingSource source() {
 		return source;
+	}
+
+	/** The ListenBrainz fallback, or {@code null} before initialisation. */
+	public static ListenBrainzSource listenBrainz() {
+		return listenBrainz;
 	}
 
 	/** Path to {@code config/tapedeck.properties}, or {@code null} before initialisation. */

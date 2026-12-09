@@ -73,6 +73,29 @@ processes, and the tiny JSON reader is part of the mod.
 4. The parent JVM PID is passed into the helper so it exits immediately if Minecraft is
    force-closed, and a watchdog restarts it if a hung media player ever stalls a query.
 
+### Any platform: ListenBrainz fallback
+
+Set `listenbrainz-user` (or type your name into the settings screen) and Tapedeck shows
+whatever that ListenBrainz account is listening to whenever the local bridge has no track
+to draw — music on your phone, a tablet, or another computer. A local player always wins,
+so this never overrides what is actually playing on the machine running the game.
+
+The fallback polls the public API at most once per second, which is ListenBrainz's stated
+limit, and needs no token or account setup for a public profile. Two endpoints are tried
+in order:
+
+1. `playing-now` — what the account is playing this instant. Only scrobblers that report
+   the start of playback submit this, and submitting is optional.
+2. `listens?count=1` — the most recent finished listen. ListenBrainz timestamps that with
+   the *start* of playback, so a listen whose age is still within its own duration counts
+   as playing.
+
+That second path is why this is a fallback rather than an equal to a local bridge: for
+clients that only report completed listens, the panel shows the **previous** track until
+the current one ends, and there is no pause state at all — ListenBrainz reports playing or
+nothing. The panel's timecode is measured from the listen timestamp rather than read from
+a player position, so it can drift by a second or two.
+
 ## Requirements
 
 - macOS, Linux (Wayland and X11 are both fine; nothing touches the display server), or
@@ -122,6 +145,10 @@ hud-hidden = false
 
 # HUD corner: top-left, top-right, bottom-left, or bottom-right.
 hud-position = top-left
+
+# ListenBrainz user to mirror when no local player is reporting a track. Leave
+# blank to turn the fallback off.
+listenbrainz-user =
 ```
 
 Entries match case-insensitively against the player ID: on Linux the D-Bus bus name (so
